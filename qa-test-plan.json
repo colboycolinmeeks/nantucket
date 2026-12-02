@@ -1,0 +1,867 @@
+{
+  "promptVersion": 4,
+  "name": "Nantucket 0.3 manual QA plan",
+  "description": "Manual checks for the Nantucket xBase environment: the 0.3 Windows keyboard change, data safety and sharing, and every interactive tool. 'Observed' notes mark behaviour seen on the macOS build that looks wrong; treat them as checks to confirm.",
+  "sections": [
+    {
+      "name": "Windows console and keyboard",
+      "code": "WIN",
+      "description": "The 0.3 change: Windows now uses the Win32 console backend. No automated test covers it, and Windows CI failures are non-blocking.",
+      "isPriority": true,
+      "items": [
+        {
+          "steps": "On Windows, start nantucket.exe in Windows Terminal. Type a long line at normal speed at the dot prompt, including doubled letters (e.g. ? \"balloon\").",
+          "expectedResult": "Each key press produces exactly one character; nothing is doubled or dropped."
+        },
+        {
+          "steps": "Repeat the typing check in the classic console host (conhost / cmd.exe) and in PowerShell.",
+          "expectedResult": "Identical behaviour: one character per key press in each host."
+        },
+        {
+          "steps": "Hold down a letter key for about two seconds, then release it. Repeat with Backspace and Down arrow in BROWSE.",
+          "expectedResult": "Auto-repeat works at the normal rate and stops on release, with no extra character when the key comes up."
+        },
+        {
+          "steps": "Press Enter once on an empty line, Up once, Down once, Esc once, F1 once, and F6 once (with and without a window open).",
+          "expectedResult": "Each press acts once: one history step, HELP toggles open rather than open then closed, F6 enters window mode once."
+        },
+        {
+          "steps": "Press Ctrl-C and Alt-C while DO WHILE .T. / ENDDO is running; press Alt-D in a running program.",
+          "expectedResult": "Ctrl-C and Alt-C interrupt and return to the prompt with *** INTERRUPTED ***. Alt-D opens the debugger once. Neither ends the process."
+        },
+        {
+          "steps": "In MODIFY COMMAND press Ctrl-W, Ctrl-K B, Ctrl-K K, Ctrl-K C, Ctrl-Z, Shift+arrows, Ctrl-Ins, Shift-Ins and Shift-Del.",
+          "expectedResult": "Every combination is recognised once and does what the editor key table says."
+        },
+        {
+          "steps": "Using a non-US layout (e.g. German or French), type AltGr characters such as @ [ ] { } \\ and accented letters at the prompt and in a GET.",
+          "expectedResult": "The characters appear once and correctly. AltGr combinations are not treated as Ctrl or Alt commands."
+        },
+        {
+          "steps": "Copy a multi-line block of xBase commands and paste it into the dot prompt, then into the editor.",
+          "expectedResult": "The text arrives complete, in order and without duplicates; long pastes do not silently lose characters."
+        },
+        {
+          "steps": "Run HELP, then drag the window by its title bar, resize it by the corner, scroll it with the wheel, and click [_], the maximise control and [x].",
+          "expectedResult": "Mouse works in the Win32 console. After all windows close, normal terminal selection and copying work again."
+        },
+        {
+          "steps": "Resize the console window while at the prompt, inside BROWSE, and with HELP open. Include a very small size.",
+          "expectedResult": "The screen redraws to the new size, the status bar moves to the new bottom line, and there is no crash or stale text."
+        },
+        {
+          "steps": "Compare the color, classic and mono themes in Windows Terminal and conhost. Also set NANTUCKET_PALETTE=terminal.",
+          "expectedResult": "Colours match the VGA palette (or the terminal's 16 colours when asked), mono is black and white, and box-drawing characters and arrows render."
+        },
+        {
+          "steps": "Run !dir, RUN ver, and ! on its own (exit the shell), then type at the prompt and press arrow keys.",
+          "expectedResult": "Output shows, Enter returns to Nantucket, the screen is restored, and the keyboard still gives one character per press afterwards."
+        },
+        {
+          "steps": "On Windows, close the console window with its X button while an indexed table has a newly appended record. Reopen the table with its index.",
+          "expectedResult": "The record is found through the index: it was either saved on exit or the index was rebuilt on open with a message."
+        },
+        {
+          "steps": "Extract the release .zip with Explorer on a clean Windows machine and start nantucket.exe. Run the bundled examples\\demo and examples\\contacts.",
+          "expectedResult": "The archive opens without errors, the executable runs and reports 0.3, and both examples work."
+        },
+        {
+          "steps": "On Linux and macOS, repeat a quick typing, function-key, resize and mouse check.",
+          "expectedResult": "No regression from splitting the screen constructor by platform."
+        }
+      ]
+    },
+    {
+      "name": "Sharing, locking and data safety",
+      "code": "DATA",
+      "description": "Multi-session locks, lost updates, crash recovery and commands that can destroy data. Run on Linux, macOS and Windows.",
+      "isPriority": true,
+      "items": [
+        {
+          "steps": "Session A: USE customer. Session B: USE customer.",
+          "expectedResult": "B's work area stays empty, NetErr() is .T. and the prompt says the file is in use. No error is raised and A is unaffected."
+        },
+        {
+          "steps": "Session A: USE customer SHARED. Session B: USE customer SHARED, then USE customer EXCLUSIVE.",
+          "expectedResult": "The SHARED open succeeds; the EXCLUSIVE open sets NetErr() to .T. Repeat in the other order and with SET EXCLUSIVE OFF."
+        },
+        {
+          "steps": "On a SHARED table, REPLACE and DELETE with no lock.",
+          "expectedResult": "Error DBFNTX/1022 Lock required, with a hint about RLock()/FLock(). The record on disk is unchanged."
+        },
+        {
+          "steps": "Session A: RLock() on record 1. Session B: RLock() on record 1, on record 2, then FLock().",
+          "expectedResult": "B gets .F. on record 1, .T. on record 2, and .F. for FLock(). After A runs UNLOCK, B can lock record 1 and FLock()."
+        },
+        {
+          "steps": "Run PACK, ZAP and REINDEX on a table opened SHARED.",
+          "expectedResult": "Each raises DBFNTX/1023 Exclusive required and leaves the table and indexes unchanged."
+        },
+        {
+          "steps": "macOS: session A runs USE t SHARED, RLock(), then opens the same table in another area (USE t ALIAS t2 SHARED NEW) and closes it. Session B tries RLock() on that record and an EXCLUSIVE open.",
+          "expectedResult": "A's lock should still hold: B gets .F. and NetErr() .T. Observed on macOS: both succeed for B, because POSIX locks drop when any handle on the file closes. Confirm on each platform and that this is documented."
+        },
+        {
+          "steps": "Session A opens EDIT on a record of a SHARED table and waits. Session B changes a different field of that record and unlocks it. A then changes one field and saves.",
+          "expectedResult": "B's change survives, or A is warned that the record changed. Watch for a lost update: EDIT reads the fields before locking and then writes all of them back."
+        },
+        {
+          "steps": "Repeat with BROWSE: A shows the record, B changes field 1 and unlocks, then A edits field 2 of the same record.",
+          "expectedResult": "Both changes are present on disk afterwards."
+        },
+        {
+          "steps": "Session A holds RLock() on a record. In session B try to edit it, and delete it with Ctrl-U, in BROWSE and EDIT.",
+          "expectedResult": "B sees the 'in use by another user' message, nothing is changed, and typed keys are not left over in the keyboard buffer."
+        },
+        {
+          "steps": "Two sessions APPEND BLANK in a loop on the same SHARED, indexed table (e.g. 500 each).",
+          "expectedResult": "LastRec() is exactly the sum, there are no overwritten or blank-merged records, and every record is found by SEEK from both sessions."
+        },
+        {
+          "steps": "Session A has an index open on a SHARED table. Session B appends and changes key values. A uses SEEK, GO TOP, SKIP 0 and LastRec().",
+          "expectedResult": "A sees B's changes without reopening the table."
+        },
+        {
+          "steps": "Append and replace in an indexed table, then kill the process with kill -9. Reopen with USE ... INDEX.",
+          "expectedResult": "A message says the index was out of date and has been rebuilt; SEEK finds the new record and key count equals record count."
+        },
+        {
+          "steps": "Repeat with kill (SIGTERM) and by closing the terminal window (SIGHUP), both while waiting for a key and while in a busy loop.",
+          "expectedResult": "Changes and index are saved, exit codes are 143 and 129, the terminal is left usable, and no rebuild is needed on reopening."
+        },
+        {
+          "steps": "Add records to a table while its index is not open, then open the table with that index.",
+          "expectedResult": "The index is detected as stale and rebuilt, with a message at the dot prompt. No records are missing in index order."
+        },
+        {
+          "steps": "USE t, add records, then COPY TO t (the same file). Repeat with SORT TO, TOTAL ON ... TO and COPY STRUCTURE TO the open table's own name.",
+          "expectedResult": "The command is refused and the table is intact. Observed: COPY TO the open table truncates it and then fails with an EOF error, losing the data."
+        },
+        {
+          "steps": "With SET SAFETY ON (the default), run COPY TO, SORT TO, INDEX ON, COPY FILE, SAVE TO, LIST TO FILE and CREATE ... onto names that already exist.",
+          "expectedResult": "Documented behaviour is to ask before overwriting. Record which commands ask; only interactive CREATE and the report/label commands appear to check it."
+        },
+        {
+          "steps": "MODIFY STRUCTURE on a table another session has open SHARED, and on a table this session opened SHARED.",
+          "expectedResult": "It is refused or safe. The other session does not end up reading a renamed or replaced file."
+        },
+        {
+          "steps": "Make the .dbf read-only, then USE it and try REPLACE, APPEND BLANK, DELETE and PACK; also USE ... READONLY on a writable file.",
+          "expectedResult": "Reading works. Each change reports that the table is read-only; nothing is half-written."
+        },
+        {
+          "steps": "Use a nearly full disk (small volume) and APPEND FROM a large file into an indexed table.",
+          "expectedResult": "A write error is reported. The table reopens, and its record count and indexes are consistent or rebuilt."
+        }
+      ]
+    },
+    {
+      "name": "Dot prompt",
+      "code": "PROMPT",
+      "description": "Statement entry, history, multi-line blocks, shell commands and the status bar.",
+      "items": [
+        {
+          "steps": "Start nantucket with no arguments.",
+          "expectedResult": "The banner shows Nantucket 0.3, a hint line follows, and the status bar is on the bottom line."
+        },
+        {
+          "steps": "Run VERSION, ? Version() and VERSION FULL.",
+          "expectedResult": "All report 0.3, and the What's New window lists the 0.3 changes first. README, DOCUMENTATION and the website agree."
+        },
+        {
+          "steps": "Type IF .T., ? 1 and ENDIF on three lines; do the same with FOR, DO CASE and DO WHILE. Press Esc part way through a block.",
+          "expectedResult": "The prompt indents and runs the block only when it is closed. Esc cancels the whole entry without running it."
+        },
+        {
+          "steps": "Type an unfinished expression (x := ), an unknown function, 1/0 and an unknown variable.",
+          "expectedResult": "A clear error appears for each, the prompt stays open, and the next command works."
+        },
+        {
+          "steps": "At the dot prompt type run := 1 and then ? run.",
+          "expectedResult": "The variable is assigned and 1 is printed, as the 0.2 notes claim. Observed: the prompt treats it as RUN and passes ':= 1' to the shell."
+        },
+        {
+          "steps": "Run !echo hello, RUN echo hello, a command that fails, and ! on its own.",
+          "expectedResult": "Output is shown, Enter returns, the screen is restored, and a failing command does not break the prompt."
+        },
+        {
+          "steps": "Run a shell command containing both double and single quotes plus square brackets, e.g. !echo \"a\" 'b' [c].",
+          "expectedResult": "The command runs exactly as typed. Observed: nothing is output and no error is shown."
+        },
+        {
+          "steps": "Use CD <dir>, CD, CD -, !cd <dir>, CD to a missing directory and CD to a path with spaces.",
+          "expectedResult": "The directory changes and shows in the status bar. A missing directory gives an error and leaves the directory unchanged."
+        },
+        {
+          "steps": "Enter commands, quit, restart and press Up and Down. Repeat the same command twice in a row.",
+          "expectedResult": "History persists across sessions, consecutive duplicates are stored once, and Down past the end gives an empty line."
+        },
+        {
+          "steps": "Start with NANTUCKET_HISTORY=off, with it set to another file, and with it set to an unwritable path.",
+          "expectedResult": "No history is written, the named file is used, or the prompt still works. A newly created history file is readable only by its owner."
+        },
+        {
+          "steps": "Fill the history file with over 1,000 lines, start Nantucket, and run two sessions at once, each adding commands.",
+          "expectedResult": "The file is trimmed to the last 1,000 lines, and neither session's commands corrupt or delete the other's unexpectedly."
+        },
+        {
+          "steps": "Type a line longer than the screen width, then use Home, End, Ctrl-Left/Right, Ins, Del, Backspace and Ctrl-Y.",
+          "expectedResult": "The line scrolls horizontally and edits land at the cursor. Overtype and insert both work."
+        },
+        {
+          "steps": "Watch the status bar through USE, INDEX, SET FILTER, SKIP, DELETE, GO BOTTOM then SKIP, SELECT and CLOSE. Wait over a minute.",
+          "expectedResult": "It shows area, table and alias, Rec n/total or EOF, Order, Filter, Del, directory, date and time. The clock advances while idle."
+        },
+        {
+          "steps": "SET STATUS OFF then ON; narrow the terminal to about 40 columns with a long directory path; change SET DATE and SET CENTURY.",
+          "expectedResult": "The bar hides and returns, long paths are shortened from the left, text never wraps, and the date follows the settings."
+        },
+        {
+          "steps": "Run a long LIST and an endless loop, and press Ctrl-C in each.",
+          "expectedResult": "Both stop promptly with *** INTERRUPTED *** and the prompt is usable."
+        },
+        {
+          "steps": "Pipe commands in: printf 'x := 1\\n? x\\nQUIT\\n' | nantucket. Also end the input without QUIT and in the middle of an IF block.",
+          "expectedResult": "Plain line output with no escape codes, a clean exit at end of input, and the process never hangs."
+        }
+      ]
+    },
+    {
+      "name": "Command line and exit codes",
+      "code": "CLI",
+      "description": "Options, argument handling, streams and exit codes.",
+      "items": [
+        {
+          "steps": "Run nantucket -c '? 1; ? 2', -c with newlines, and -c '? \"a;b\"'.",
+          "expectedResult": "Both statements run, the newline form works, and a semicolon inside a string is not a separator. Exit code 0."
+        },
+        {
+          "steps": "Run -c with a syntax error, a runtime error, CANCEL and QUIT.",
+          "expectedResult": "Exit codes are 1, 1, 1 and 0, and the errors are readable."
+        },
+        {
+          "steps": "Run a missing program: nantucket nosuch.",
+          "expectedResult": "'cannot find program nosuch' on stderr and exit code 2."
+        },
+        {
+          "steps": "Run a program with arguments, including spaces, an empty string and more arguments than PARAMETERS.",
+          "expectedResult": "Arguments arrive as character values in order; missing ones are NIL."
+        },
+        {
+          "steps": "Run a failing program with -stream and with output redirected to a file.",
+          "expectedResult": "The error report goes to stderr, exit code is 1, and the file holds only program output."
+        },
+        {
+          "steps": "Run a program in full screen with and without -q, and one that ends in QUIT.",
+          "expectedResult": "It waits for a key by default, does not with -q, and never waits after QUIT."
+        },
+        {
+          "steps": "Use -theme mono, color, classic, colour, bw and an unknown name. Repeat the unknown name through NANTUCKET_THEME.",
+          "expectedResult": "Valid names and aliases apply; unknown names list the choices and exit 2."
+        },
+        {
+          "steps": "Use -trace file, -trace - and -trace with an unwritable path.",
+          "expectedResult": "Calls and lines are traced with indentation. An unwritable path is reported and the program still runs."
+        },
+        {
+          "steps": "Use -debug with a program in full screen and with -stream.",
+          "expectedResult": "Full screen opens the debugger at the first line. With -stream a message says the full screen console is needed."
+        },
+        {
+          "steps": "In stream mode run BROWSE, EDIT, APPEND, CREATE, MODIFY STRUCTURE, MODIFY COMMAND and WINDOW OPEN.",
+          "expectedResult": "Each raises a clear error that it needs an interactive terminal or full screen console."
+        },
+        {
+          "steps": "Run a program that has only comments, an empty file, one with CRLF line ends, and one ending in Ctrl-Z followed by junk.",
+          "expectedResult": "Each compiles and runs without error, and text after Ctrl-Z is ignored."
+        }
+      ]
+    },
+    {
+      "name": "Tables and records",
+      "code": "TABLES",
+      "description": "Creating, opening, editing and navigating DBF tables, memo files and code pages.",
+      "items": [
+        {
+          "steps": "CREATE people, define C, N, D, L and M fields, save with Ctrl-W and answer Yes to entering records.",
+          "expectedResult": "The table and its .dbt are created, the append form opens, and LIST STRUCTURE matches what was entered."
+        },
+        {
+          "steps": "In CREATE try blank names, duplicates, names starting with a digit, an 11-character name, width 0, width over the limit and decimals over width-2.",
+          "expectedResult": "Each is rejected with a message and a beep, and the cursor stays on the bad entry."
+        },
+        {
+          "steps": "In CREATE press Esc after edits (answer No, then Yes); try Ctrl-N and Ctrl-U on the first, last and only field.",
+          "expectedResult": "No keeps editing; Yes cancels without creating a file. Insert and delete behave at the edges."
+        },
+        {
+          "steps": "CREATE with the name of an existing table, with SET SAFETY ON. Choose No, then Esc, then Yes.",
+          "expectedResult": "No and Esc leave the file untouched; only Yes continues, and nothing is overwritten until the structure is saved."
+        },
+        {
+          "steps": "MODIFY STRUCTURE: add, remove, rename, reorder, widen, narrow and change the type of fields, on a table with data, deleted records and memos.",
+          "expectedResult": "Kept fields retain their data and deletion marks, types convert sensibly, memos survive and a .bak is kept. Check that data in renamed fields is not lost silently."
+        },
+        {
+          "steps": "MODIFY STRUCTURE on a table whose open index uses a field you remove or rename.",
+          "expectedResult": "The table remains open and usable, and a clear error identifies the invalid index. No data is lost."
+        },
+        {
+          "steps": "APPEND BLANK, REPLACE, DELETE, RECALL, PACK and ZAP on tables with zero, one and many records, with indexes open.",
+          "expectedResult": "Counts are right, indexes match the data, and empty-table cases raise no errors."
+        },
+        {
+          "steps": "Navigate an empty table: GO TOP, GO BOTTOM, SKIP, SKIP -1, LIST and BROWSE. Then GO 0, GO 999 and GO -1 on a populated one.",
+          "expectedResult": "Eof() and Bof() are sensible and nothing crashes. Field reads at EOF give blank values."
+        },
+        {
+          "steps": "USE a missing file, then check whether the previously open table is still open.",
+          "expectedResult": "Open error DBFNTX/1001, and the previous table stays open."
+        },
+        {
+          "steps": "USE the same table twice without an alias, use SELECT 0, 250, 251 and -1, and open tables until areas run out.",
+          "expectedResult": "Duplicate alias gives DBCMD/1011 and leaves a usable state. Invalid areas are refused consistently with the documented 250 areas."
+        },
+        {
+          "steps": "Store values at the limits: N 6.2 with 999.99, 1000, -99.99 and 99999.99; C longer than the field; dates 01/01/0100 and 12/31/9999.",
+          "expectedResult": "Values that fit are stored; numeric overflow is obvious rather than a wrong number; text is cut at the field width."
+        },
+        {
+          "steps": "Write memos that are empty, one byte, exactly 510 and 512 bytes and about 1 MB, then shorten and lengthen them.",
+          "expectedResult": "Each reads back exactly and the other records' memos are unaffected."
+        },
+        {
+          "steps": "Open damaged files: a truncated .dbf, a random file renamed .dbf, a .dbf with a missing .dbt, and a .dbt cut short.",
+          "expectedResult": "Each is reported clearly. A table cut short opens with its complete records, and there is never a crash or a hang."
+        },
+        {
+          "steps": "Open sample dBase IV and FoxPro tables with I, B, Y, T and G fields and an .fpt memo.",
+          "expectedResult": "Values display correctly, and read-only types refuse writes with a clear message."
+        },
+        {
+          "steps": "REPLACE name WITH [say \"hi\"] and with a string in single quotes containing double quotes.",
+          "expectedResult": "All documented string delimiters work. Observed: bracket-delimited text after WITH gives a syntax error."
+        },
+        {
+          "steps": "Store accented letters under SET CODEPAGE 437, 850, 1252 and UTF8, then reopen; also store the euro sign and Japanese text under 437.",
+          "expectedResult": "Text in the code page round-trips; unsupported characters become ?. LIST columns and index order stay aligned and correct."
+        },
+        {
+          "steps": "SET CODEPAGE TO CP850, WIN1252, WINDOWS1252, UTF-8 and BOGUS.",
+          "expectedResult": "Aliases are accepted and an unknown name lists the choices. Observed: WINDOWS1252 is rejected although the code strips a WINDOWS prefix."
+        },
+        {
+          "steps": "Press é, ñ and ü in a GET, EDIT and BROWSE cell, save, and view the record again.",
+          "expectedResult": "The letters are stored and shown correctly, and the cursor and field width stay in step."
+        }
+      ]
+    },
+    {
+      "name": "Indexes, filters and relations",
+      "code": "INDEX",
+      "description": "NTX indexes, SEEK, filters, SET DELETED and SET RELATION.",
+      "items": [
+        {
+          "steps": "INDEX ON character, numeric (with negatives and decimals), date, logical and compound keys, then LIST.",
+          "expectedResult": "Records list in the right order, including negative numbers before positive."
+        },
+        {
+          "steps": "SEEK an existing key, a partial key, a missing key with SOFTSEEK on and off, and SEEK ... LAST with duplicates.",
+          "expectedResult": "Found(), Eof() and the record position are right in every case."
+        },
+        {
+          "steps": "INDEX ON Trim(name) where record 1 has a short name and later ones share its first letters, then LIST and SEEK.",
+          "expectedResult": "Order and SEEK are right. Observed: key length comes from record 1, so 'ABLE' lists before 'ABACUS' after a one-letter first record."
+        },
+        {
+          "steps": "INDEX ON an expression in an empty table, then append records with long values and SEEK them.",
+          "expectedResult": "Keys are long enough to sort and find the records correctly."
+        },
+        {
+          "steps": "INDEX ... UNIQUE with duplicates, then change or delete the record that holds the key.",
+          "expectedResult": "Behaviour matches Clipper and the documentation, and REINDEX restores the expected entries."
+        },
+        {
+          "steps": "INDEX ... FOR cond, then REPLACE so that records enter and leave the condition. INDEX ... DESCENDING, then SEEK.",
+          "expectedResult": "Records appear and disappear from the index at once, and descending order and SEEK work."
+        },
+        {
+          "steps": "Open several indexes, change keys, use SET ORDER TO 0, 1, 2 and an invalid number, then REINDEX.",
+          "expectedResult": "All open indexes stay in step; an invalid order raises an error without losing the current one."
+        },
+        {
+          "steps": "REPLACE ALL on the controlling index's key field.",
+          "expectedResult": "Every record is changed once, with no skipped or repeated record."
+        },
+        {
+          "steps": "SET FILTER, SET DELETED ON and SET SOFTSEEK combined: GO TOP, SKIP, SEEK, COUNT and BROWSE, including a filter that matches nothing.",
+          "expectedResult": "Hidden records never show, counts match, and a filter matching nothing puts the pointer at EOF."
+        },
+        {
+          "steps": "SET RELATION by key and by record number, move the parent to a match, a non-match and EOF, then close the child.",
+          "expectedResult": "The child follows or goes to EOF. Closing it drops the relation with no crash."
+        },
+        {
+          "steps": "Open an .ntx that is truncated, random bytes, or belongs to another table. Open a .cdx.",
+          "expectedResult": "A corruption or invalid-expression error is raised. CDX says it is not supported yet."
+        },
+        {
+          "steps": "Open an index whose key calls FErase(), uses a macro, or assigns a variable, with SET TRUSTED OFF and ON.",
+          "expectedResult": "With OFF it is refused with error 2016 and has no side effects. With ON it opens."
+        },
+        {
+          "steps": "Append 100,000 records to an indexed table, COMMIT occasionally, close and reopen.",
+          "expectedResult": "It completes in seconds, the index matches the table, and closing leaves a plain NTX file."
+        }
+      ]
+    },
+    {
+      "name": "BROWSE, EDIT and APPEND",
+      "code": "BROWSE",
+      "description": "Full-screen record editing.",
+      "items": [
+        {
+          "steps": "BROWSE a wide table: move with arrows, Tab, Home, End, PgUp, PgDn, Ctrl-PgUp and Ctrl-PgDn, including at both ends.",
+          "expectedResult": "The cell cursor and columns scroll correctly, messages show at top and bottom, and no rows repeat or vanish."
+        },
+        {
+          "steps": "BROWSE an empty table, one where the filter hides everything, and BROWSE FIELDS with an unknown name.",
+          "expectedResult": "'<no records>' shows where relevant, Ctrl-N adds a record, and nothing crashes."
+        },
+        {
+          "steps": "Edit C, N, D, L and M cells. Type a letter directly, use Enter, and press Esc during an edit.",
+          "expectedResult": "The typed letter starts the edit, Esc leaves the old value, and memo cells open the editor."
+        },
+        {
+          "steps": "Edit the key field of the controlling index in BROWSE.",
+          "expectedResult": "The record moves to its new place and the cursor stays on a sensible row."
+        },
+        {
+          "steps": "Edit a C field wider than the screen in BROWSE, and a cell in the last visible column.",
+          "expectedResult": "The edit is usable and does not write over neighbouring cells or the status line."
+        },
+        {
+          "steps": "Ctrl-U to delete and recall, with SET DELETED OFF and ON; Ctrl-N repeatedly.",
+          "expectedResult": "The * mark toggles; with ON the row disappears cleanly. New records appear and can be edited."
+        },
+        {
+          "steps": "EDIT a record and press Ctrl-U, and Ctrl-N.",
+          "expectedResult": "Documented: Ctrl-U deletes or recalls and Ctrl-N adds. Check that they do anything; READ appears to ignore both keys."
+        },
+        {
+          "steps": "EDIT a table with a memo field and try to open the memo.",
+          "expectedResult": "Documented: memo fields open in the editor. Check; EDIT appears to show the label only."
+        },
+        {
+          "steps": "EDIT and APPEND a table with more fields than screen rows (30 or more).",
+          "expectedResult": "All fields can be reached. Check whether those beyond the last row are silently left out."
+        },
+        {
+          "steps": "EDIT: PgDn past the last record, PgUp at the first, Esc after changing a field.",
+          "expectedResult": "Edges are handled, and Esc does not save the current field's change."
+        },
+        {
+          "steps": "APPEND several records, then press Esc on a blank form and after typing in one.",
+          "expectedResult": "Only completed records are added; abandoned forms add nothing."
+        },
+        {
+          "steps": "Enter an invalid date, letters in a number, and a number that is too long for the field.",
+          "expectedResult": "Each is rejected or limited, with a message or beep, and the stored value is valid."
+        }
+      ]
+    },
+    {
+      "name": "GETs, menus and dialogs",
+      "code": "GET",
+      "description": "@ SAY/GET, READ, PICTURE, VALID, MENU TO, Alert() and AChoice().",
+      "items": [
+        {
+          "steps": "READ a form with several GETs and move with Enter, arrows, Tab, Shift-Tab, Ctrl-Home, PgDn, Ctrl-W and Esc.",
+          "expectedResult": "Movement and exits match the documented key table; Esc drops the current GET's change."
+        },
+        {
+          "steps": "Use VALID, WHEN and RANGE with failing conditions, forwards and with Up, on the first and last GET.",
+          "expectedResult": "The cursor stays until valid, WHEN skips fields, and RANGE shows its limits on row 0. Check whether leaving with Up bypasses VALID."
+        },
+        {
+          "steps": "Make every GET's WHEN false.",
+          "expectedResult": "READ ends without looping or hanging."
+        },
+        {
+          "steps": "Enter values with pictures @!, @R, @S, @K, @Z, @E, @( , 999,999.99, A, N, L and Y.",
+          "expectedResult": "Allowed keys and display match the PICTURE table, and the stored value has no literals for @R."
+        },
+        {
+          "steps": "Type into a numeric GET with decimals: digits, '.', '-', spaces, and overfill it. Set a negative value.",
+          "expectedResult": "Digits align at the decimal point and the result is the number typed."
+        },
+        {
+          "steps": "Enter dates 02/30, 02/29 in leap and non-leap years, and two-digit years 49 and 50, with several SET DATE formats and SET CENTURY ON.",
+          "expectedResult": "Invalid dates are refused; 49 is 2049 and 50 is 1950 with the default epoch."
+        },
+        {
+          "steps": "Toggle SET CONFIRM, ESCAPE, BELL, SCOREBOARD, INTENSITY, DELIMITERS and INSERT and repeat a READ.",
+          "expectedResult": "Each setting does what its SET reference entry says, and row 0 is restored after READ."
+        },
+        {
+          "steps": "Set a SET KEY procedure that itself runs a READ or opens a table; call it during a READ.",
+          "expectedResult": "The nested READ works and the outer one resumes on the same field and work area."
+        },
+        {
+          "steps": "MENU TO: arrows, Home, End, first letter, Enter and Esc, with SET WRAP on and off, and MESSAGE at different rows.",
+          "expectedResult": "The highlight, message and returned number are right; Esc returns 0."
+        },
+        {
+          "steps": "Alert() with no options, many options, a message with ';' lines, and text wider than the screen.",
+          "expectedResult": "The box fits on the screen, keys and first letters choose, Esc returns 0, and the screen behind is restored."
+        },
+        {
+          "steps": "AChoice() with an empty array, unselectable items, a list longer than the box, and a user function returning each AC_ value.",
+          "expectedResult": "Matches the documentation, with no endless loop and no out-of-range item."
+        },
+        {
+          "steps": "Use ACCEPT, INPUT, WAIT and Inkey() with and without prompts; press Esc and enter an invalid INPUT expression.",
+          "expectedResult": "Values and types are right, and a bad INPUT expression gives an error rather than a crash."
+        },
+        {
+          "steps": "KEYBOARD a string longer than the typeahead limit, SET TYPEAHEAD TO 1, and CLEAR TYPEAHEAD.",
+          "expectedResult": "Keys beyond the limit are dropped, and clearing empties the buffer."
+        }
+      ]
+    },
+    {
+      "name": "Program editor",
+      "code": "EDITOR",
+      "description": "MODIFY COMMAND, MODIFY FILE and MemoEdit().",
+      "items": [
+        {
+          "steps": "MODIFY COMMAND hello, type a program, save with Ctrl-W, then DO hello. Edit it again and DO it once more.",
+          "expectedResult": "The file is saved, runs, and the second run uses the new version."
+        },
+        {
+          "steps": "Save a program with a syntax error, then press Ctrl-W again.",
+          "expectedResult": "The file is saved, the cursor goes to the faulty line and the message shows. The second Ctrl-W leaves and prints the compile error."
+        },
+        {
+          "steps": "Change text and press Esc: answer N, then Y. Press F2, then Esc.",
+          "expectedResult": "N keeps editing, Y discards, and after F2 there is no prompt."
+        },
+        {
+          "steps": "Select with Shift+arrows, Home, End and PgUp/PgDn; copy, cut and paste; type over a selection.",
+          "expectedResult": "The selection highlights and all actions affect exactly the selected text."
+        },
+        {
+          "steps": "Mark a block with Ctrl-K B and Ctrl-K K, then copy, move, delete and hide it, including with the cursor inside the block.",
+          "expectedResult": "The documented result each time; moving a block into itself does no damage."
+        },
+        {
+          "steps": "Undo with Ctrl-Z and Ctrl-U after typing, deleting lines, pasting and block moves, back to the start.",
+          "expectedResult": "Each step reverses, text and cursor return to the original, and extra undos do nothing."
+        },
+        {
+          "steps": "Find (F7), find again (Ctrl-L), go to line (F5) with 0, a huge number and text.",
+          "expectedResult": "Search wraps or stops predictably, and line numbers are limited to the file."
+        },
+        {
+          "steps": "Open files with CRLF, tabs, a trailing Ctrl-Z, no final newline and lines of 1,000+ characters; save unchanged and compare.",
+          "expectedResult": "Line endings are kept and the content is intact. Note that tabs become spaces and trailing spaces are removed."
+        },
+        {
+          "steps": "Open a file containing accented letters and non-UTF-8 bytes, save and compare.",
+          "expectedResult": "Bytes are not silently altered or lost."
+        },
+        {
+          "steps": "Save to a read-only file and to a missing directory, with F2 and with Ctrl-W.",
+          "expectedResult": "A failure message appears and the text is not lost before the user can act."
+        },
+        {
+          "steps": "Use MemoEdit() in a small region, read-only, and with Esc; edit a memo field from BROWSE.",
+          "expectedResult": "It stays inside its region, read-only refuses changes, Esc returns the old text, and the memo is saved."
+        }
+      ]
+    },
+    {
+      "name": "Windows, help and themes",
+      "code": "WINDOW",
+      "description": "WINDOW commands, mouse and keyboard control, HELP and colours.",
+      "items": [
+        {
+          "steps": "WINDOW OPEN, print and READ inside it, SET WINDOW TO another and back to 0, then close.",
+          "expectedResult": "Output goes to the selected window with relative coordinates, and each window keeps its own SET COLOR."
+        },
+        {
+          "steps": "Open windows that are too small, off screen, or the 256th; use an unopened number; move, close or title window 0.",
+          "expectedResult": "Each raises a TERM error and the existing windows are untouched."
+        },
+        {
+          "steps": "Minimise, maximise, restore, move and size with commands and with the mouse. Try to resize a FIXED window.",
+          "expectedResult": "States and WState() agree, FIXED windows lack the maximise control, and moving a maximised window is refused."
+        },
+        {
+          "steps": "Drag a window past each screen edge, and drag while output is being written to it.",
+          "expectedResult": "The window stays on the screen and its contents stay intact."
+        },
+        {
+          "steps": "F1 toggles HELP; Esc on an empty line closes the front HELP or VERSION FULL window; Esc with text typed.",
+          "expectedResult": "HELP toggles, Esc closes only the front one, and typed text is handled first. Text typed before F1 is kept."
+        },
+        {
+          "steps": "F6 with no windows, one, several, and all minimised: arrows, Shift+arrows, Tab, M, Z, X, Enter and Esc.",
+          "expectedResult": "Each key does what the hint says, the bottom line is restored, and it says so when no windows are open."
+        },
+        {
+          "steps": "Resize the terminal with several windows open, including down to a very small size and back.",
+          "expectedResult": "Windows are moved or shrunk to fit, and nothing crashes or stays off screen."
+        },
+        {
+          "steps": "Run BROWSE, the editor, Alert() and the debugger while a window is selected or covers the screen.",
+          "expectedResult": "They draw where expected, can be used, and the windows are restored afterwards."
+        },
+        {
+          "steps": "SET THEME TO classic, color, mono, blank and an unknown name; SET COLOR TO a partial spec, blank, and invalid text.",
+          "expectedResult": "Themes apply and reset colours, omitted slots keep the theme's, and bad values give an error with no mess."
+        },
+        {
+          "steps": "Start with NO_COLOR set, with TERM=dumb or under 8 colours, and with -theme overriding each.",
+          "expectedResult": "Mono is chosen automatically unless overridden, and every screen is readable in it."
+        }
+      ]
+    },
+    {
+      "name": "Debugger and tracing",
+      "code": "DEBUG",
+      "description": "Alt-D debugger, breakpoints, watchpoints, SET ECHO and SET STEP.",
+      "items": [
+        {
+          "steps": "Open with Alt-D in a loop, Alt-D while waiting for a key, AltD() and -debug. Use F5, F8, F10, F6 and F7.",
+          "expectedResult": "It opens each time; stepping goes into, over and out as described, and run-to-cursor stops on that line."
+        },
+        {
+          "steps": "Set plain, IF, HIT n, HIT >= n and HIT % n breakpoints, on lines and on procedure names.",
+          "expectedResult": "The program stops only when it should, and the marker and hit count are right."
+        },
+        {
+          "steps": "Set a breakpoint whose condition has a syntax error, an unknown variable or a non-logical result.",
+          "expectedResult": "It is refused, or the program stops and says why. It never fails silently."
+        },
+        {
+          "steps": "Set logpoints with {expr}, {{ and }}, IF and HIT; view with F3, LOG CLEAR, and LOGFILE.",
+          "expectedResult": "Messages appear in the log and file but not on the program's screen; failing expressions log the error."
+        },
+        {
+          "steps": "Set a data breakpoint with DB alias->field and alias->*; change the field by REPLACE, BROWSE, APPEND FROM and GET.",
+          "expectedResult": "It stops on each real change with old and new values, and not when the same value is written."
+        },
+        {
+          "steps": "Set a watchpoint on a LOCAL, an array element and an undefined variable; return from the procedure.",
+          "expectedResult": "It stops on change, and a watchpoint on a LOCAL is removed with a notice when the call returns."
+        },
+        {
+          "steps": "Inspect LOCAL, STATIC, PRIVATE and PUBLIC variables, arrays and hashes, and change values. Choose other calls in the stack.",
+          "expectedResult": "Values are right for the selected call, and changes take effect in the program."
+        },
+        {
+          "steps": "Type failing expressions and a QUIT command; press F4 and Esc; open the debugger in a program with windows.",
+          "expectedResult": "Errors stay on the command line, QUIT stops the program, and the program's screen is restored exactly."
+        },
+        {
+          "steps": "Use AltD(0) then Alt-D, then AltD(1).",
+          "expectedResult": "With 0 the key goes to the program; with 1 the debugger opens again."
+        },
+        {
+          "steps": "Use SET ECHO ON, SET STEP ON (a key per line, then Esc) and -trace in programs with calls and errors.",
+          "expectedResult": "Lines appear in order and Esc turns stepping off. Dot-prompt lines are not traced."
+        }
+      ]
+    },
+    {
+      "name": "Reports, labels, import and export",
+      "code": "REPORT",
+      "description": "Designers, REPORT FORM, LABEL FORM, COPY TO, APPEND FROM, SORT and TOTAL.",
+      "items": [
+        {
+          "steps": "CREATE REPORT with headings, groups and totalled columns, save, reopen with MODIFY REPORT, and print with REPORT FORM.",
+          "expectedResult": "All settings are kept, and the groups, subtotals and grand total are right."
+        },
+        {
+          "steps": "In the report designer try an invalid expression, one calling FErase(), a column with a heading only, 25 columns, and out-of-range numbers.",
+          "expectedResult": "Each is refused with a message on the right page, and a 25th column is not allowed."
+        },
+        {
+          "steps": "Press Esc in each designer with no changes and with changes; save over an existing file made by CREATE ... FROM.",
+          "expectedResult": "It asks only when changed, and SET SAFETY asks before replacing with CREATE ... FROM."
+        },
+        {
+          "steps": "CREATE LABEL with 1 and several labels across, printing 0, 1, an odd number and many records, with SAMPLE.",
+          "expectedResult": "The alignment is right and partial rows print correctly."
+        },
+        {
+          "steps": "REPORT FORM and LABEL FORM TO FILE, TO PRINTER, NOCONSOLE, PLAIN, SUMMARY, HEADING, NOEJECT, with FOR and WHILE.",
+          "expectedResult": "Each option has its documented effect, and long text wraps within its column."
+        },
+        {
+          "steps": "Print damaged and missing .frm and .lbl files, and forms with expressions that are not allowed or use fields that do not exist.",
+          "expectedResult": "A clear error appears; nothing is run, and no crash."
+        },
+        {
+          "steps": "COPY TO and APPEND FROM as DBF, SDF, DELIMITED, WITH ', BLANK, TAB and PIPE, with a round trip of all field types.",
+          "expectedResult": "Data comes back the same for each format that can carry it."
+        },
+        {
+          "steps": "Round-trip DELIMITED text with embedded quotes, commas, newlines in memos, accented letters, leading spaces and empty fields.",
+          "expectedResult": "Values survive or are escaped. Check: embedded quotes are not escaped, and BLANK splits on any spaces."
+        },
+        {
+          "steps": "APPEND FROM a table with different types and widths, FIELDS lists, missing and empty files, and the table itself.",
+          "expectedResult": "Only matching fields are filled, errors are clear, and appending a table to itself does not loop."
+        },
+        {
+          "steps": "SORT with /A, /D and /C on several fields; TOTAL ON with deleted records, decimals and an unsorted table.",
+          "expectedResult": "Order is right, and totals match a manual calculation, or overflow is obvious."
+        },
+        {
+          "steps": "COUNT, SUM, AVERAGE, LOCATE and CONTINUE with every scope (NEXT, RECORD, REST, FOR, WHILE) and on empty tables.",
+          "expectedResult": "Results and the final record position are right. AVERAGE on no records does not fail."
+        },
+        {
+          "steps": "COPY STRUCTURE EXTENDED and CREATE FROM with C fields wider than 999 and memo fields.",
+          "expectedResult": "The new structure matches the original, or an error is shown."
+        },
+        {
+          "steps": "SET PRINTER and SET ALTERNATE TO a file, ADDITIVE and to an unwritable path; SET DEVICE TO PRINTER; SET CONSOLE OFF.",
+          "expectedResult": "Output goes where asked, files are closed on CLOSE ALL, and errors are reported."
+        }
+      ]
+    },
+    {
+      "name": "Language, memory and library",
+      "code": "LANG",
+      "description": "Control flow, macros, errors, memory files and functions.",
+      "items": [
+        {
+          "steps": "Run programs that use every control structure, nested and with EXIT and LOOP, including FOR with STEP 0, negative and fractional steps.",
+          "expectedResult": "Results match the documentation, and an endless loop can be interrupted with Ctrl-C."
+        },
+        {
+          "steps": "Test LOCAL, STATIC, PRIVATE, PUBLIC and PARAMETERS scope, pass by reference with @ and DO ... WITH, and recursion 5,000 deep.",
+          "expectedResult": "Scopes behave as documented, and deep recursion succeeds or raises an error rather than crashing."
+        },
+        {
+          "steps": "Use &var, &var.ext, name&var, &(expr), a macro command, and macros with missing or non-character variables.",
+          "expectedResult": "The documented results, or a clear error naming the variable."
+        },
+        {
+          "steps": "Raise and handle errors with BEGIN SEQUENCE, TRY/CATCH/FINALLY, ErrorBlock() and nested handlers.",
+          "expectedResult": "Control returns to the right place, work areas are intact and Error object fields are filled."
+        },
+        {
+          "steps": "SAVE TO and RESTORE FROM with C, N, D, L, arrays and names over 10 characters, using ALL LIKE and EXCEPT.",
+          "expectedResult": "Values come back. Check that unsupported types and shortened or colliding names are not lost without notice. Observed: names are cut to 10 characters, so two can collide."
+        },
+        {
+          "steps": "RESTORE FROM a corrupt .mem file without ADDITIVE after setting variables.",
+          "expectedResult": "An error is raised and existing variables remain. Observed: variables are released before the file is checked, so they are lost."
+        },
+        {
+          "steps": "Store a string of over 65,535 characters with SAVE TO, then RESTORE.",
+          "expectedResult": "It is restored in full, or refused with a message. The .mem file stays readable."
+        },
+        {
+          "steps": "Compile programs with unclosed blocks, unknown directives, recursive #include, missing headers and long continued lines.",
+          "expectedResult": "A clear error with file and line; recursive includes do not hang."
+        },
+        {
+          "steps": "Run INIT and EXIT PROCEDUREs, including an error in one, and QUIT inside one.",
+          "expectedResult": "They run once in order; an error is reported and the remaining ones still run."
+        },
+        {
+          "steps": "Edit a program while it is loaded, then DO it; break its syntax and DO it again.",
+          "expectedResult": "The new version runs. With broken syntax, a compile error appears rather than silently running the old version; check this case."
+        },
+        {
+          "steps": "Check string, number, date, array and hash functions with empty, NIL, negative, huge and wrong-type arguments.",
+          "expectedResult": "Documented results, or an argument error. Never an 'internal error' message."
+        },
+        {
+          "steps": "FOpen, FCreate, FRead, FWrite, FSeek and FErase with missing files, closed handles and bad handles.",
+          "expectedResult": "Error values are returned, FError() is set, and nothing crashes."
+        }
+      ]
+    },
+    {
+      "name": "Packaging, tests and release",
+      "code": "BUILD",
+      "description": "nantucket build, nantucket test, examples, release archives and the website.",
+      "items": [
+        {
+          "steps": "nantucket build a program that uses DO, SET PROCEDURE TO and #include; run it from another directory with arguments.",
+          "expectedResult": "One executable runs without the sources, and gets its arguments, including ones that look like options (-c, test, build)."
+        },
+        {
+          "steps": "Build with a compile error, a missing program, no arguments, and a file called through DO &cName with and without -with.",
+          "expectedResult": "Exit codes 1, 2 and 2, and no output file for errors. -with includes the file; without it the failure is clear at run time."
+        },
+        {
+          "steps": "Build a program whose default output name is an existing file or directory, especially nantucket.prg next to the nantucket executable.",
+          "expectedResult": "The running executable and existing files are not overwritten silently."
+        },
+        {
+          "steps": "Build two source files with the same name in different directories, and file names in mixed case on Linux.",
+          "expectedResult": "Same-named files give an error, and mixed-case names are found or warned about."
+        },
+        {
+          "steps": "Build on a packaged program, with -runtime for another system, and with a runtime that is missing or not an executable.",
+          "expectedResult": "The old program is replaced, a Windows runtime gives .exe, and a missing runtime is an error."
+        },
+        {
+          "steps": "Truncate or alter the end of a packaged executable, then run it.",
+          "expectedResult": "It reports damage and exits 2, rather than starting a dot prompt or a partial program."
+        },
+        {
+          "steps": "Run a macOS packaged program on a fresh Mac, on Intel and on Apple silicon.",
+          "expectedResult": "It runs, or the documented codesign step makes it run."
+        },
+        {
+          "steps": "nantucket test in directories with passing tests, failing tests, compile errors, runtime errors and no tests.",
+          "expectedResult": "Summary and exit code (0 or 1) are right, and one failure does not stop the others."
+        },
+        {
+          "steps": "nantucket test -update while an assertion fails; -run with a match, no match and an invalid pattern; a missing path.",
+          "expectedResult": "Failures still fail. An invalid pattern or missing path exits 2. Note that -run with no match reports PASS with 0 tests; confirm that is intended."
+        },
+        {
+          "steps": "Tests with .in and .out files, output differences, QUIT, CD, and tables left open.",
+          "expectedResult": "Differences show as a diff, and neither the directory, settings nor open tables leak into the next file."
+        },
+        {
+          "steps": "A test that loops forever or waits for input that is not in the .in file.",
+          "expectedResult": "Waiting for input ends the program. Ctrl-C stops an endless test."
+        },
+        {
+          "steps": "Run examples/demo: all nine steps, Esc at various points, twice in one session, in a terminal under 80x24, and with a democust.dbf already present.",
+          "expectedResult": "Steps work, settings are restored, a small screen is refused, and an existing democust.dbf is not lost without warning."
+        },
+        {
+          "steps": "Run examples/contacts: add, browse, find a name that exists and one that does not, report with over 17 records, and cancel with Esc.",
+          "expectedResult": "Records save and find correctly, Esc adds nothing. Note that the report stops at row 20; check whether extra records are silently left out."
+        },
+        {
+          "steps": "make dist-all on Linux and on macOS.",
+          "expectedResult": "Five archives are made, the Windows one is a .zip, and each has LICENSE, NOTICE, THIRD_PARTY_LICENSES, docs and examples. Check that macOS, which may lack sha256sum, fails clearly or works."
+        },
+        {
+          "steps": "Verify each archive against SHA256SUMS; run make dist twice; build without zip installed.",
+          "expectedResult": "Checksums match, old archives are not left in SHA256SUMS, and a missing zip gives a clear failure."
+        },
+        {
+          "steps": "Push a change under www/ to main and open the published site; also run the workflow by hand.",
+          "expectedResult": "The page shows version 0.3, links work, and it reads well on a phone. Check that 'built and tested on Linux' wording is still accurate."
+        },
+        {
+          "steps": "Run make all, go test -race ./... and go test ./... on Windows and macOS, and read the results.",
+          "expectedResult": "Linux passes. Windows and macOS results are reviewed by a person, because CI reports but does not fail on them."
+        }
+      ]
+    }
+  ]
+}
